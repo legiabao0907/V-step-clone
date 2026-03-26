@@ -27,13 +27,26 @@ const AppContent = () => {
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [dispatch]);
 
-  // Lắng nghe event từ axios interceptor khi bị 401 (cookie bị xoá/hết hạn)
+  // Lắng nghe event từ axios interceptor khi bị 401
   useEffect(() => {
+    // Session hết hạn / không hợp lệ
     const handleAutoLogout = () => {
       dispatch(logout());
     };
+
+    // Bị kick do đăng nhập từ thiết bị khác
+    const handleKicked = () => {
+      dispatch(logout());
+      // Hiển thị thông báo rõ ràng cho user
+      alert('Tài khoản của bạn đã đăng nhập từ thiết bị khác. Phiên đăng nhập hiện tại đã bị kết thúc.');
+    };
+
     window.addEventListener('auth:logout', handleAutoLogout);
-    return () => window.removeEventListener('auth:logout', handleAutoLogout);
+    window.addEventListener('auth:kicked', handleKicked);
+    return () => {
+      window.removeEventListener('auth:logout', handleAutoLogout);
+      window.removeEventListener('auth:kicked', handleKicked);
+    };
   }, [dispatch]);
 
   return (

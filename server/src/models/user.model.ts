@@ -4,7 +4,7 @@ import bcrypt from "bcrypt";
 
 interface IUserMethods {
     isPasswordCorrect(password: string): Promise<boolean>;
-    generateAccessToken(): string;
+    generateAccessToken(sessionId: string): string;
     generateRefreshToken(): string;
 }
 
@@ -79,14 +79,14 @@ userSchema.methods.isPasswordCorrect = async function (password: string): Promis
     return await bcrypt.compare(password, this.password);
 };
 
-userSchema.methods.generateAccessToken = function (): string {
+userSchema.methods.generateAccessToken = function (sessionId: string): string {
     return jwt.sign(
         {
-            _id: this._id,
+            _id: this._id.toString(),
             email: this.email,
             username: this.username,
             fullName: this.fullName,
-            
+            sessionId: String(sessionId), // 🔑 Nhúng sessionId để middleware verify với Redis
         },
         process.env.ACCESS_TOKEN_SECRET as string,
         {
@@ -98,7 +98,7 @@ userSchema.methods.generateAccessToken = function (): string {
 userSchema.methods.generateRefreshToken = function (): string {
     return jwt.sign(
         {
-            _id: this._id,
+            _id: this._id.toString(),
         },
         process.env.REFRESH_TOKEN_SECRET as string,
         {

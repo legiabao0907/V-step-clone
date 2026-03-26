@@ -3,19 +3,23 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { User } from "../models/user.model.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
+import { createSession, deleteSession } from "../services/redis/index.js";
 
 /** 
  * Hàm hỗ trợ tạo Access và Refresh Tokens
  */
-const generateAccessAndRefereshTokens = async (userId: string) => {
+const generateAccessAndRefereshTokens = async (userId: string, sessionId: string) => {
     try {
         const user = await User.findById(userId);
         if (!user) throw new ApiError(404, "User not found");
 
-        const accessToken = (user as any).generateAccessToken();
+        const accessToken = (user as any).generateAccessToken(sessionId);
         const refreshToken = (user as any).generateRefreshToken();
 
-        (user as any).refreshToken = refreshToken;
+        // ✅ SỬA: Lưu sessionId (UUID) vào DB thay vì lưu cái Token
+        // Điều này giúp hàm validateSession có cái để đối chiếu
+        (user as any).refreshToken = sessionId; 
+        
         await user.save({ validateBeforeSave: false });
 
         return { accessToken, refreshToken };
@@ -84,7 +88,13 @@ export const loginUser = asyncHandler(async (req: Request, res: Response) => {
         throw new ApiError(401, "Invalid user credentials");
     }
 
-    const { accessToken, refreshToken } = await generateAccessAndRefereshTokens(user._id as unknown as string);
+    // Tạo session mới → tự động kick session cũ nếu đang tồn tại (Single Session)
+    const sessionId = await createSession(user._id as unknown as string);
+
+    const { accessToken, refreshToken } = await generateAccessAndRefereshTokens(
+        user._id as unknown as string,
+        sessionId
+    );
 
     const loggedInUser = await User.findById(user._id).select("-password -refreshToken");
 
@@ -121,24 +131,25 @@ export const getCurrentUser = asyncHandler(async (req: Request, res: Response) =
 
 export const logoutUser = asyncHandler(async (req: Request, res: Response) => {
     const user = (req as any).user;
+    const sessionId = (req as any).sessionId; // được gán bởi verifyJWT
+
+    // Xóa refreshToken trong DB
     await User.findByIdAndUpdate(
         user._id,
-        {
-            $unset: {
-                refreshToken: 1
-            }
-        },
-        {
-            new: true
-        }
+        { $unset: { refreshToken: 1 } },
+        { new: true }
     );
+
+    // Xóa session khỏi Redis (atomic)
+    if (sessionId) {
+        await deleteSession(user._id.toString(), sessionId);
+    }
 
     const options = {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
         sameSite: (process.env.NODE_ENV === "production" ? "strict" : "lax") as "strict" | "lax",
     };
-
 
     return res
         .status(200)
