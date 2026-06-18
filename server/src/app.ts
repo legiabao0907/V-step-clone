@@ -1,7 +1,7 @@
 // app.ts
 import express, { Request, Response } from 'express'; 
 import dotenv from 'dotenv';
-import userRouter from './routes/user.route.js'; 
+import userRouter from './routes/user.route'; 
 import connectDB from './db'
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
@@ -22,6 +22,19 @@ app.use(express.urlencoded({ extended: true, limit: "16kb" }));
 app.use(express.static('public'));
 app.use(cookieParser());
 app.use('/api/v1/users', userRouter);
+
+// Error handling middleware (đặt ở cuối)
+app.use((err: any, req: Request, res: Response, next: any) => {
+    console.error("DEBUG ERROR:", err);
+    const statusCode = err.statusCode || 500;
+    const message = err.message || "Internal Server Error";
+    
+    res.status(statusCode).json({
+        success: false,
+        message,
+        errors: err.errors || []
+    });
+});
 
 app.get('/', (req: Request, res: Response) => {
   res.send('Server is running!');

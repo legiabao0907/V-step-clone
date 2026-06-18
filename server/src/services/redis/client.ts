@@ -9,35 +9,28 @@ const redisClient = createClient({
         port: parseInt(process.env.REDIS_PORT || '6379'),
     },
     scripts: {
-        // SỬA LẠI: Logic Atomic cho Single Session
         setSession: defineScript({
             NUMBER_OF_KEYS: 1,
             SCRIPT: `
                 local sessionKey = KEYS[1]
                 local newSessionId = ARGV[1]
                 local ttl = tonumber(ARGV[2])
-
-                -- Trong Lua Redis, key không tồn tại trả về nil (không phải false)
                 local oldSessionId = redis.call('GET', sessionKey)
-
-                -- Nếu có session cũ và nó KHÁC với cái mới đang login
                 if oldSessionId and oldSessionId ~= newSessionId then
-                    -- Đánh dấu session cũ bị kick (60s để báo lỗi cho user cũ)
                     redis.call('SETEX', 'session:kicked:' .. oldSessionId, 60, '1')
                 end
-
-                -- Luôn cập nhật session mới nhất cho User
                 redis.call('SETEX', sessionKey, ttl, newSessionId)
-
                 return oldSessionId or ""
             `,
-            transformArguments(userId: string, newSessionId: string, ttlSeconds: number): string[] {
-                return [`user:${userId}:session`, String(newSessionId), String(ttlSeconds)];
+            parseCommand(parser: any, userId: string, newSessionId: string, ttlSeconds: number) {
+                parser.pushKey(`user:${userId}:session`);
+                parser.push(String(newSessionId));
+                parser.push(String(ttlSeconds));
             },
-            transformReply(reply: unknown): string | null {
+            transformReply(reply: any): string | null {
                 return reply === "" ? null : (reply as string);
             }
-        } as any),
+        }),
 
         deleteSession: defineScript({
             NUMBER_OF_KEYS: 1,
@@ -49,17 +42,45 @@ const redisClient = createClient({
                 end
                 return 0
             `,
-            transformArguments(userId: string, sessionId: string): string[] {
-                return [`user:${userId}:session`, String(sessionId)];
+            parseCommand(parser: any, userId: string, sessionId: string) {
+                parser.pushKey(`user:${userId}:session`);
+                parser.push(String(sessionId));
             },
-            transformReply(reply: unknown): number {
+            transformReply(reply: any): number {
                 return reply as number;
             }
-        } as any)
+        }),
+
+        touchSession: defineScript({
+            NUMBER_OF_KEYS: 1,
+            SCRIPT: `
+                local sessionKey = KEYS[1]
+                local sessionId = ARGV[1]
+                local ttl = tonumber(ARGV[2])
+                local current = redis.call('GET', sessionKey)
+                if current == sessionId then
+                    redis.call('EXPIRE', sessionKey, ttl)
+                    return 'valid'
+                end
+                local kicked = redis.call('GET', 'session:kicked:' .. sessionId)
+                if kicked then
+                    return 'kicked'
+                end
+                return 'invalid'
+            `,
+            parseCommand(parser: any, userId: string, sessionId: string, ttl: number) {
+                parser.pushKey(`user:${userId}:session`);
+                parser.push(String(sessionId));
+                parser.push(String(ttl));
+            },
+            transformReply(reply: any): string {
+                return reply as string;
+            }
+        })
     }
 });
 
-redisClient.on('error', (err) => console.error('❌ Redis Error:', err.message));
-redisClient.connect().catch(() => console.warn('⚠️ Redis offline, using DB fallback.'));
+redisClient.on('error', (err) => console.error(' Redis Error:', err.message));
+redisClient.connect().catch(() => console.warn('Redis offline, using DB fallback.'));
 
 export { redisClient };

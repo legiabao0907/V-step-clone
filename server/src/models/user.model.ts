@@ -1,26 +1,33 @@
-import mongoose, { Schema, Document } from "mongoose";
+import mongoose, { Schema, Model } from "mongoose";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcrypt";
 
-interface IUserMethods {
-    isPasswordCorrect(password: string): Promise<boolean>;
-    generateAccessToken(sessionId: string): string;
-    generateRefreshToken(): string;
-}
-
-export interface IUser extends Document, IUserMethods {
+// 1. Interface cho các thuộc tính của User
+export interface IUser {
     username: string;
     email: string;
     fullName: string;
     phoneNumber: string;
     password: string;
+    avatar?: string;
+    bio?: string;
     refreshToken?: string;
     createdAt: Date;
     updatedAt: Date;
 }
 
-// 3. Tạo Schema
-const userSchema = new Schema<IUser, {}, IUserMethods>(
+// 2. Interface cho các Instance Methods
+export interface IUserMethods {
+    isPasswordCorrect(password: string): Promise<boolean>;
+    generateAccessToken(sessionId: string): string;
+    generateRefreshToken(sessionId: string): string;
+}
+
+// 3. Type cho Model (kết hợp properties và methods)
+export type UserModel = Model<IUser, {}, IUserMethods>;
+
+// 4. Tạo Schema
+const userSchema = new Schema<IUser, UserModel, IUserMethods>(
     {
         username: {
             type: String,
@@ -53,6 +60,14 @@ const userSchema = new Schema<IUser, {}, IUserMethods>(
             type: String,
             required: [true, "Password is required"],
         },
+        avatar: {
+            type: String, // URL từ cloudinary hoặc service khác
+            default: ""
+        },
+        bio: {
+            type: String,
+            default: ""
+        },
         refreshToken: {
             type: String,
         },
@@ -62,50 +77,62 @@ const userSchema = new Schema<IUser, {}, IUserMethods>(
     }
 );
 
-// 4. Middleware: Hash mật khẩu
-userSchema.pre<IUser>("save", async function () {
-    // Kiểm tra nếu password không thay đổi thì thoát ra luôn
+// 5. Middleware: Hash mật khẩu
+userSchema.pre("save", async function () {
     if (!this.isModified("password")) return;
 
     try {
         this.password = await bcrypt.hash(this.password, 10);
     } catch (error: any) {
-        throw error; 
+        throw error;
     }
 });
 
-// 5. Implement các Instance Methods
+// 6. Implement các Instance Methods
 userSchema.methods.isPasswordCorrect = async function (password: string): Promise<boolean> {
     return await bcrypt.compare(password, this.password);
 };
 
 userSchema.methods.generateAccessToken = function (sessionId: string): string {
+    const secret = process.env.ACCESS_TOKEN_SECRET;
+    if (!secret) {
+        throw new Error("ACCESS_TOKEN_SECRET is not defined");
+    }
+    const expiry = process.env.ACCESS_TOKEN_EXPIRY || "1d";
+    
     return jwt.sign(
         {
-            _id: this._id.toString(),
+            _id: (this as any)._id.toString(),
             email: this.email,
             username: this.username,
             fullName: this.fullName,
-            sessionId: String(sessionId), // 🔑 Nhúng sessionId để middleware verify với Redis
+            sessionId: String(sessionId), 
         },
-        process.env.ACCESS_TOKEN_SECRET as string,
+        secret,
         {
-            expiresIn: process.env.ACCESS_TOKEN_EXPIRY || "1d",
+            expiresIn: expiry as any,
         }
     );
 };
 
-userSchema.methods.generateRefreshToken = function (): string {
+userSchema.methods.generateRefreshToken = function (sessionId: string): string {
+    const secret = process.env.REFRESH_TOKEN_SECRET;
+    if (!secret) {
+        throw new Error("REFRESH_TOKEN_SECRET is not defined");
+    }
+    const expiry = process.env.REFRESH_TOKEN_EXPIRY || "10d";
+
     return jwt.sign(
         {
-            _id: this._id.toString(),
+            _id: (this as any)._id.toString(),
+            sessionId: String(sessionId), 
         },
-        process.env.REFRESH_TOKEN_SECRET as string,
+        secret,
         {
-            expiresIn: process.env.REFRESH_TOKEN_EXPIRY || "10d",
+            expiresIn: expiry as any,
         }
     );
 };
 
-// 6. Xuất Model
-export const User = mongoose.model<IUser>("User", userSchema);
+// 7. Xuất Model
+export const User = mongoose.model<IUser, UserModel>("User", userSchema);

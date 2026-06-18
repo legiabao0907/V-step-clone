@@ -1,9 +1,9 @@
 import { Request, Response } from "express";
-import { asyncHandler } from "../utils/asyncHandler.js";
-import { ApiError } from "../utils/ApiError.js";
-import { User } from "../models/user.model.js";
-import { ApiResponse } from "../utils/ApiResponse.js";
-import { createSession, deleteSession } from "../services/redis/index.js";
+import { asyncHandler } from "../utils/asyncHandler";
+import { ApiError } from "../utils/ApiError";
+import { User } from "../models/user.model";
+import { ApiResponse } from "../utils/ApiResponse";
+import { createSession, deleteSession } from "../services/redis/index";
 
 /** 
  * Hàm hỗ trợ tạo Access và Refresh Tokens
@@ -13,17 +13,19 @@ const generateAccessAndRefereshTokens = async (userId: string, sessionId: string
         const user = await User.findById(userId);
         if (!user) throw new ApiError(404, "User not found");
 
-        const accessToken = (user as any).generateAccessToken(sessionId);
-        const refreshToken = (user as any).generateRefreshToken();
+        const accessToken = user.generateAccessToken(sessionId);
+        const refreshToken = user.generateRefreshToken(sessionId);
 
-        // ✅ SỬA: Lưu sessionId (UUID) vào DB thay vì lưu cái Token
-        // Điều này giúp hàm validateSession có cái để đối chiếu
-        (user as any).refreshToken = sessionId; 
+        // Sử dụng findByIdAndUpdate để đảm bảo ghi đè trực tiếp vào DB
+        await User.findByIdAndUpdate(userId, {
+            $set: { refreshToken: sessionId }
+        });
         
-        await user.save({ validateBeforeSave: false });
+        console.log(`[Auth] Session persisted to DB: User=${userId}, SID=${sessionId}`);
 
         return { accessToken, refreshToken };
     } catch (error) {
+        console.error("[Auth] Token generation error:", error);
         throw new ApiError(500, "Something went wrong while generating tokens");
     }
 };
@@ -82,17 +84,17 @@ export const loginUser = asyncHandler(async (req: Request, res: Response) => {
         throw new ApiError(404, "User does not exist");
     }
 
-    const isPasswordValid = await (user as any).isPasswordCorrect(password);
+    const isPasswordValid = await user.isPasswordCorrect(password);
 
     if (!isPasswordValid) {
         throw new ApiError(401, "Invalid user credentials");
     }
 
     // Tạo session mới → tự động kick session cũ nếu đang tồn tại (Single Session)
-    const sessionId = await createSession(user._id as unknown as string);
+    const sessionId = await createSession(user._id.toString());
 
     const { accessToken, refreshToken } = await generateAccessAndRefereshTokens(
-        user._id as unknown as string,
+        user._id.toString(),
         sessionId
     );
 
@@ -160,7 +162,7 @@ export const logoutUser = asyncHandler(async (req: Request, res: Response) => {
 
 export const updateUserProfile = asyncHandler(async (req: Request, res: Response) => {
     const user = (req as any).user;
-    const { fullName, email, phoneNumber } = req.body;
+    const { fullName, email, phoneNumber, avatar, bio } = req.body;
 
     const updatedUser = await User.findByIdAndUpdate(
         user._id,
@@ -169,6 +171,8 @@ export const updateUserProfile = asyncHandler(async (req: Request, res: Response
                 ...(fullName && { fullName }),
                 ...(email && { email }),
                 ...(phoneNumber && { phoneNumber }),
+                ...(avatar && { avatar }),
+                ...(bio && { bio }),
             }
         },
         { new: true }

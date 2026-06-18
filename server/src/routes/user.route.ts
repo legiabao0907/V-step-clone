@@ -5,8 +5,8 @@ import {
     logoutUser,
     getCurrentUser,
     updateUserProfile
-} from "../controllers/user.controllers.js";
-import { verifyJWT } from "../middleware/auth.middleware.js";
+} from "../controllers/user.controllers";
+import { verifyJWT } from "../middleware/auth.middleware";
 
 const router: Router = Router();
 
